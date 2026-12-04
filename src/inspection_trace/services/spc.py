@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from inspection_trace.models import InspectionItem, InspectionRecord, Machine
+from inspection_trace.models import InspectionItem, Machine, active_inspection_record
 from inspection_trace.services.errors import QueryError, require_aware_times
 from inspection_trace.spc.chart import Limits, Signal, build_chart
 
@@ -55,26 +55,26 @@ def chart(
     if item.station_code != equipment.station_code:
         raise QueryError(422, "檢驗項目與機台須屬於相同站點")
 
+    record = active_inspection_record.c
     rows = select(
-        InspectionRecord.id,
-        InspectionRecord.lot_no,
-        InspectionRecord.measured_at,
-        InspectionRecord.value,
+        record.id,
+        record.lot_no,
+        record.measured_at,
+        record.value,
     ).where(
-        InspectionRecord.item_code == item_code,
-        InspectionRecord.machine_code == machine,
-        InspectionRecord.voided_at.is_(None),
+        record.item_code == item_code,
+        record.machine_code == machine,
     )
     if start:
-        rows = rows.where(InspectionRecord.measured_at >= start)
+        rows = rows.where(record.measured_at >= start)
     if end:
-        rows = rows.where(InspectionRecord.measured_at <= end)
+        rows = rows.where(record.measured_at <= end)
     records = session.execute(
         rows.order_by(
-            InspectionRecord.measured_at,
-            InspectionRecord.lot_no,
-            InspectionRecord.panel,
-            InspectionRecord.point,
+            record.measured_at,
+            record.lot_no,
+            record.panel,
+            record.point,
         ).limit(MAX_CHART_POINTS + 1)
     ).all()
     if len(records) > MAX_CHART_POINTS:

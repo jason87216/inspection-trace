@@ -119,9 +119,7 @@ def evaluate_samples(session: Session, samples: Path) -> Evaluation:
         injections: list[Injection] = answers["injections"]
         expected_status = case["expected_outcome"]
         result.files[expected_status] += 1
-        batch_id = import_file(
-            session, file_name, path.read_bytes(), operators_path=truth / "operators.csv"
-        )
+        batch_id = import_file(session, file_name, path.read_bytes())
 
         with session.begin():
             batch = session.get_one(ImportBatch, batch_id)

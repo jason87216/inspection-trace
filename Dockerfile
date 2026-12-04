@@ -19,7 +19,6 @@ COPY README.md alembic.ini ./
 COPY migrations ./migrations
 COPY src ./src
 COPY generator ./generator
-COPY samples/truth/operators.csv ./samples/truth/operators.csv
 RUN uv sync --locked --no-dev
 
 # Run as an unprivileged user. Files stay owned by root, so the app cannot modify itself.
