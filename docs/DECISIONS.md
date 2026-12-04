@@ -36,9 +36,9 @@
 | P2-10 | 量測業務鍵相同時先比對正規化數值 | 同值沿用原量測並回報重用筆數。機台、量測時間或操作員不一致時另留警告。數值不同仍整檔退件，保留原量測。受控的歷史更正另行規劃 |
 | P2-11 | 匯入交易開始時以 `SHARE ROW EXCLUSIVE` 鎖定 `import_batch` | 所有入口的匯入依序執行，同一檔案同時上傳兩次時只會有一筆原始匯入，量測也不會因並行寫入而衝突。代價是匯入無法並行；單檔上限 5 MiB、3 萬筆量測，單機使用時等待時間可接受。需要並行時，可改用以檔案指紋為鍵的 advisory lock，並依賴量測業務鍵的唯一約束處理衝突 |
 | P2-12 | 每次匯入先把批號、機台、檢驗項目與進出站作業員載入記憶體，再逐列驗證 | 驗證維持純函式，不在每一列查資料庫。模擬資料規模下載入成本小；主資料成長到數十萬批時，應改為只查本檔出現的批號與機台 |
-| P2-13 | 作業員名單暫由 `samples/truth/operators.csv` 讀取 | 目前為過渡做法，路徑相對於工作目錄。後續應改為資料庫主資料表，由 `seed` 載入，與其他主資料一致 |
+| P2-13 | 作業員納入資料庫主資料表 `operator`，統一由 `seed` 載入 `operators.csv`，遷移僅建空表且不對歷史欄位強制加外鍵 | 取代早期直接讀相對路徑 CSV 與 `station_operator` 雙軌特例。`operator` 含 `code` 主鍵、`CHECK (code ~ '^OP-[0-9]{4}$')` 與 `active` 旗標，停用僅阻擋後續匯入且重跑 `seed` 不會重新啟用。升級遷移只建立空的 `operator` 表、不從 `lot_move` 或 `inspection_record` 回填，避免把格式合法但實際無效或已停用的歷史代碼升格為主資料，同時完整保留既有歷史紀錄（因此不對歷史表補加外鍵）。既有資料庫執行遷移後，必須再執行對應的 `seed` 載入作業員主資料 |
 | P2-14 | 錯誤的量測以命令列作廢，不刪除也不覆蓋 | `inspection_record` 加 `voided_at`、`voided_by`、`void_reason`，三欄同有同空。原值與 `id` 保留，作廢不能撤銷。業務鍵唯一改為部分唯一索引（`WHERE voided_at IS NULL`），作廢後更正檔可入庫。系統沒有登入機制，因此不提供作廢 API |
-| P2-15 | 讀取端在 `services/` 的查詢加上 `voided_at IS NULL`，不另建 view | API 與 MCP 都經過 `services/`，三處條件集中在同一層並有整合測試；新增查詢須自行加上條件。匯入歷史的入庫筆數仍含之後作廢的量測。作廢後、更正前若重傳內容相同但位元組不同的舊檔，舊值會再次入庫，列為已知限制，不額外比對已作廢的量測 |
+| P2-15 | 以 PostgreSQL View `active_inspection_record`（`WHERE voided_at IS NULL`）集中提供有效量測查詢 | 一般業務查詢（`services/records.py`、`services/spc.py`、`services/compare.py`、MCP 及 `scripts/export_demo.py`）一律查此 View，降低未來新增查詢漏加作廢條件的風險。View 採獨立 SQLAlchemy `MetaData` 避免與 `alembic check` 衝突，並以 `DDL` 事件同步建於測試臨時 schema。此 View 僅為查詢防呆，不等同於權限隔離或 RLS。匯入歷史入庫筆數（`services/imports.py`）、匯入寫入與冪等比對（`ingestion/loader.py`）、作廢操作（`void_record.py`）與偵測評估（`scripts/evaluate_detection.py`）依各自歷史／稽核語意維持查詢原始表 `inspection_record`。作廢後、更正前若重傳內容相同但位元組不同的舊檔，舊值會再次入庫，列為已知限制 |
 
 C40 的標準欄位順序為 `LOTNO → PNL → PT → EQP → ITEM → VAL → UOM → DT → TM → OP`。檔案指紋與量測業務鍵分別處理相同檔案重傳，以及內容相同但檔案位元組不同的情形。
 

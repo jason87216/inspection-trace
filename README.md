@@ -70,7 +70,7 @@ uv run python -m inspection_trace.seed --yes
 docker compose up -d --build app
 ```
 
-使用 Bash 時，可用 `test -f .env || cp .env.example .env` 建立設定，其餘指令相同。`seed` 支援 `--check` 唯讀預覽，並於有受保護的主資料差異時拒絕整批套用。
+使用 Bash 時，可用 `test -f .env || cp .env.example .env` 建立設定，其餘指令相同。`seed` 支援 `--check` 唯讀預覽，並於有受保護的主資料差異時拒絕整批套用。既有資料庫升級至含 `operator` 主資料表的遷移後，也須執行一次對應資料集的 `seed` 載入合法作業員名單。
 
 - [工作頁](http://127.0.0.1:8000/)可上傳報表與查詢資料。
 - [API 文件](http://127.0.0.1:8000/docs)列出匯入、查詢、批號追溯和 Q-time 端點。
@@ -110,7 +110,6 @@ uv run python scripts/evaluate_detection.py
 ## 已知限制
 
 - **系統不內建 AI 自動判斷。** MCP 提供唯讀查詢與調查範本，由外部 AI 客戶端使用，結論需由人依證據 ID 核對。本機 8B 模型初步測試時無法穩定完成多步驟的工具呼叫，因此移除了調查評估程式。
-- **作業員名單**目前從模擬資料檔讀取，尚未納入資料庫主資料。
 - **PDF** 只支援有文字層的固定版面，不支援掃描件和加密檔。
 - **MCP** 只提供本機 stdio 連線，遠端連線與身分驗證列為後續規劃。
 - **歷史量測更正**以命令列作廢舊值，再上傳更正檔：
