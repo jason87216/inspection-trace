@@ -60,7 +60,11 @@ def chart(
         InspectionRecord.lot_no,
         InspectionRecord.measured_at,
         InspectionRecord.value,
-    ).where(InspectionRecord.item_code == item_code, InspectionRecord.machine_code == machine)
+    ).where(
+        InspectionRecord.item_code == item_code,
+        InspectionRecord.machine_code == machine,
+        InspectionRecord.voided_at.is_(None),
+    )
     if start:
         rows = rows.where(InspectionRecord.measured_at >= start)
     if end:
