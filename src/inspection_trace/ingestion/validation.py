@@ -81,7 +81,7 @@ class MasterData:
     items: dict[str, InspectionItem]
     items_by_name: dict[tuple[str, str], InspectionItem]
     moves: dict[tuple[str, str], LotMove]
-    operators: set[str]
+    active_operators: set[str]
 
 
 @dataclass(frozen=True)
@@ -202,15 +202,14 @@ def validate_row(
         )
 
     move = master.moves.get((lot_no, station))
-    station_operator = move.operator if move is not None else None
-    operator = texts.get("operator") or station_operator
+    operator = texts.get("operator") or (move.operator if move is not None else None)
     if (
         operator is None
         or not _OPERATOR.fullmatch(operator)
-        or (operator not in master.operators and operator != station_operator)
+        or operator not in master.active_operators
     ):
         field = "operator" if "operator" in texts else "lot_no"
-        return row.issue(field, E_REF_NOT_FOUND, "操作員不在名單中或該批沒有進出站紀錄")
+        return row.issue(field, E_REF_NOT_FOUND, "操作員不存在、已停用或該批沒有進出站紀錄")
 
     points = []
     for field in sheet.points:
@@ -225,15 +224,14 @@ def validate_row(
             )
         if item.kind == "count" and number != number.to_integral_value():
             return row.issue(field, E_NOT_NUMERIC, "計數型量測值必須是整數")
-        point = (
-            None
-            if item.kind == "count"
-            else cast(int, parsed["point"])
-            if "point" in parsed
-            else int(field[1:])
-            if field != "value"
-            else None
-        )
+        if item.kind == "count":
+            point: int | None = None
+        elif "point" in parsed:
+            point = cast(int, parsed["point"])
+        elif field != "value":
+            point = int(field[1:])
+        else:
+            point = None
         if item.kind != "count" and point is None:
             return row.issue("item_code", E_REQUIRED_MISSING, "連續型檢驗需要量測點")
         points.append(

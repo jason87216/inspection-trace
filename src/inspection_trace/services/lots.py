@@ -147,6 +147,8 @@ def _resolved_waits(
     by_lot: dict[str, dict[str, LotMove | None]] = {}
     for lot_no, move in session.execute(nearest):
         movements = by_lot.setdefault(lot_no, {})
+        # If multiple split ancestors share the same nearest depth for this station, the inherited
+        # movement is ambiguous; store None so Q-time reports incomplete instead of guessing.
         movements[move.station_code] = None if move.station_code in movements else move
 
     for lot_no, movements in by_lot.items():

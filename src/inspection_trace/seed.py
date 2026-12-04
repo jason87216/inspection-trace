@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -17,6 +18,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from inspection_trace.config import SettingsError
 from inspection_trace.db import Base, get_engine
 from inspection_trace.ingestion.errors import (
     E_SEED_CONFLICT,
@@ -30,6 +32,7 @@ from inspection_trace.models import (
     LotLink,
     LotMove,
     Machine,
+    Operator,
     Part,
     QTimeRule,
     Station,
@@ -46,6 +49,7 @@ MACHINE_VALID_FROM = datetime(1970, 1, 1, tzinfo=UTC)
 # Standard simulated laser-to-plating rule from generator/config/scenario.toml.
 DEFAULT_QTIME_STATIONS = ("B20", "B60")
 DEFAULT_QTIME_LIMIT_HOURS = 8.0
+_OPERATOR_CODE = re.compile(r"^OP-[0-9]{4}$")
 
 
 class SeedError(ValueError):
@@ -85,25 +89,6 @@ def _classify[K, V](source: dict[K, V], existing: dict[K, V]) -> dict[K, SeedSta
     return result
 
 
-def compare_stations(
-    source: Sequence[Station], existing: Sequence[Station]
-) -> dict[str, SeedStatus]:
-    """Classify stations by code using already parsed and loaded rows.
-
-    Each input contains unique station codes. A source-only code is `new`, and
-    a database-only code is `database_only`. For a code in both inputs, a
-    difference in name or sequence is `changed`. Otherwise it is `unchanged`.
-    The active flag is owned by the database and is ignored.
-
-    Return one status per code without changing the input rows, reading files,
-    or querying the database.
-    """
-    return _classify(
-        {station.code: (station.name, station.seq) for station in source},
-        {station.code: (station.name, station.seq) for station in existing},
-    )
-
-
 def _taipei_time(value: str) -> datetime:
     parsed = datetime.fromisoformat(value)
     return parsed.replace(tzinfo=TAIPEI) if parsed.tzinfo is None else parsed.astimezone(TAIPEI)
@@ -122,6 +107,12 @@ def _finite_float(value: str) -> float:
     if not isfinite(number):
         raise ValueError("specification values must be finite")
     return number
+
+
+def _operator_code(value: str) -> str:
+    if not _OPERATOR_CODE.fullmatch(value):
+        raise ValueError("operator code must match OP-0000")
+    return value
 
 
 def _table(
@@ -184,6 +175,12 @@ def read_seed_tables(root: Path) -> tuple[SeedTable, ...]:
             ("part_no",),
             {"parts.csv": {"part_no": "part_no", "name": "name"}},
             editable=("name",),
+        ),
+        _table(
+            root,
+            Operator,
+            ("code",),
+            {"operators.csv": {"code": ("code", _operator_code)}},
         ),
         _table(
             root, Machine, ("code",), {"machines.csv": {"code": "code", "station_code": "station"}}
@@ -339,8 +336,8 @@ def apply_seed(
     with session.begin():
         session.execute(
             text(
-                "LOCK TABLE station, part, machine, inspection_item, lot, lot_link, lot_move, "
-                "qtime_rule IN SHARE ROW EXCLUSIVE MODE"
+                "LOCK TABLE station, part, operator, machine, inspection_item, lot, lot_link, "
+                "lot_move, qtime_rule IN SHARE ROW EXCLUSIVE MODE"
             )
         )
         plan = plan_seed(session, tables)
@@ -418,7 +415,7 @@ def main() -> int:
         print(f"{exc.code}: {exc}", file=sys.stderr)
     except (OSError, csv.Error, UnicodeError, EOFError) as exc:
         print(f"{E_SEED_INPUT}: {exc}", file=sys.stderr)
-    except (SQLAlchemyError, ValidationError):
+    except (SQLAlchemyError, SettingsError, ValidationError):
         print(
             f"{E_SEED_DATABASE}: Check the database connection, schema and constraints.",
             file=sys.stderr,

@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from inspection_trace.models import ImportBatch, InspectionItem, InspectionRecord
+from inspection_trace.models import ImportBatch, InspectionItem, active_inspection_record
 from inspection_trace.services.errors import QueryError, require_aware_times
 
 
@@ -54,60 +54,59 @@ def records(
     require_aware_times(start, end)
     if not 1 <= page <= 10_000 or not 1 <= page_size <= 100:
         raise QueryError(422, "分頁或每頁筆數超出查詢限制")
+    record = active_inspection_record.c
     filters = [
         column == value
         for column, value in (
-            (InspectionRecord.lot_no, lot_no),
-            (InspectionRecord.station_code, station_code),
-            (InspectionRecord.machine_code, machine_code),
-            (InspectionRecord.item_code, item_code),
+            (record.lot_no, lot_no),
+            (record.station_code, station_code),
+            (record.machine_code, machine_code),
+            (record.item_code, item_code),
         )
         if value is not None
     ]
     if start and end and start > end:
         raise QueryError(422, "起始時間不可晚於結束時間")
     if start:
-        filters.append(InspectionRecord.measured_at >= start)
+        filters.append(record.measured_at >= start)
     if end:
-        filters.append(InspectionRecord.measured_at <= end)
+        filters.append(record.measured_at <= end)
     if not filters:
         raise QueryError(422, "至少輸入一個查詢條件")
-    filters.append(InspectionRecord.voided_at.is_(None))
 
-    violation = or_(
-        InspectionRecord.value > InspectionItem.usl, InspectionRecord.value < InspectionItem.lsl
-    )
+    violation = or_(record.value > InspectionItem.usl, record.value < InspectionItem.lsl)
     rows = (
         select(
-            InspectionRecord.id,
-            InspectionRecord.lot_no,
-            InspectionRecord.station_code,
-            InspectionRecord.item_code,
+            record.id,
+            record.lot_no,
+            record.station_code,
+            record.item_code,
             InspectionItem.name.label("item_name"),
-            InspectionRecord.panel,
-            InspectionRecord.point,
-            InspectionRecord.machine_code,
-            InspectionRecord.measured_at,
-            InspectionRecord.operator,
-            InspectionRecord.value,
+            record.panel,
+            record.point,
+            record.machine_code,
+            record.measured_at,
+            record.operator,
+            record.value,
             InspectionItem.unit,
             InspectionItem.lsl,
             InspectionItem.target,
             InspectionItem.usl,
             func.coalesce(violation, False).label("out_of_spec"),
-            InspectionRecord.import_batch_id,
-            InspectionRecord.source_row_no,
+            record.import_batch_id,
+            record.source_row_no,
             ImportBatch.file_name,
         )
-        .join(InspectionItem, InspectionItem.code == InspectionRecord.item_code)
-        .join(ImportBatch, ImportBatch.id == InspectionRecord.import_batch_id)
+        .select_from(active_inspection_record)
+        .join(InspectionItem, InspectionItem.code == record.item_code)
+        .join(ImportBatch, ImportBatch.id == record.import_batch_id)
         .where(*filters)
     )
     if out_of_spec:
         rows = rows.where(violation)
     count = session.scalar(select(func.count()).select_from(rows.subquery())) or 0
     results = session.execute(
-        rows.order_by(InspectionRecord.measured_at.desc(), InspectionRecord.id.desc())
+        rows.order_by(record.measured_at.desc(), record.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).mappings()

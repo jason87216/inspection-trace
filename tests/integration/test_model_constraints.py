@@ -20,6 +20,7 @@ from inspection_trace.models import (
     Lot,
     LotLink,
     Machine,
+    Operator,
     Part,
     Station,
 )
@@ -118,6 +119,16 @@ def test_station_active_defaults_to_true_in_the_database(db_session: Session) ->
     db_session.refresh(station)
 
     assert station.active is True
+
+
+def test_operator_defaults_active_and_rejects_invalid_code_format(db_session: Session) -> None:
+    operator = Operator(code="OP-0999")
+    db_session.add(operator)
+    db_session.flush()
+    db_session.refresh(operator)
+    assert operator.active is True
+
+    assert violated_constraint(db_session, Operator(code="BAD-OP")) == "ck_operator_code_format"
 
 
 def import_batch(file_digest: str) -> ImportBatch:

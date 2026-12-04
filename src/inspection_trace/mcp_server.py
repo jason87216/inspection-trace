@@ -19,14 +19,22 @@ from inspection_trace.trace.lineage import TraceDirection
 
 server = MCPServer("Inspection Trace")
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
+STATEMENT_TIMEOUT = "5s"
 type Code = Annotated[str, Field(min_length=1, max_length=30, pattern=r"^[a-zA-Z0-9_-]+$")]
 type Limit = Annotated[int, Field(ge=1, le=100)]
 
 
+def _open_session() -> Session:
+    return Session(get_engine())
+
+
 def _audit(action: str, target: str, status: str) -> None:
     try:
-        with Session(get_engine()) as session, session.begin():
-            session.execute(text("SET LOCAL statement_timeout = '5s'"))
+        with _open_session() as session, session.begin():
+            session.execute(
+                text("SELECT set_config('statement_timeout', :timeout, true)"),
+                {"timeout": STATEMENT_TIMEOUT},
+            )
             session.add(
                 AuditLog(
                     actor="local-stdio",
@@ -42,9 +50,12 @@ def _audit(action: str, target: str, status: str) -> None:
 
 def _query[T](action: str, target: str, read: Callable[[Session], T]) -> T:
     try:
-        with Session(get_engine()) as session, session.begin():
+        with _open_session() as session, session.begin():
             session.execute(text("SET TRANSACTION READ ONLY"))
-            session.execute(text("SET LOCAL statement_timeout = '5s'"))
+            session.execute(
+                text("SELECT set_config('statement_timeout', :timeout, true)"),
+                {"timeout": STATEMENT_TIMEOUT},
+            )
             result = read(session)
     except QueryError as exc:
         _audit(action, target, "rejected")

@@ -1,9 +1,7 @@
 """Write a validated file in one transaction; re-uploading the same file is a no-op."""
 
-import csv
 from hashlib import sha256
 from itertools import batched
-from pathlib import Path
 
 from sqlalchemy import func, insert, or_, select, text, tuple_
 from sqlalchemy.orm import Session
@@ -34,6 +32,7 @@ from inspection_trace.models import (
     Lot,
     LotMove,
     Machine,
+    Operator,
     Part,
     Station,
 )
@@ -41,14 +40,11 @@ from inspection_trace.models import (
 ACCEPT = "ACCEPT"
 REJECT = "REJECT"
 DUPLICATE_FILE = "DUPLICATE_FILE"
-OPERATORS_PATH = Path("samples/truth/operators.csv")
 MAX_MEASUREMENTS = 30_000
 MAX_PROVENANCE_DETAILS = 5
 
 
-def _master_data(session: Session, operators_path: Path) -> MasterData:
-    with operators_path.open(encoding="utf-8-sig", newline="") as stream:
-        operators = {row["code"] for row in csv.DictReader(stream)}
+def _master_data(session: Session) -> MasterData:
     items = list(session.scalars(select(InspectionItem)))
     return MasterData(
         lots={row.lot_no: row for row in session.scalars(select(Lot))},
@@ -58,7 +54,7 @@ def _master_data(session: Session, operators_path: Path) -> MasterData:
         items={row.code: row for row in items},
         items_by_name={(row.station_code, clean_text(row.name)): row for row in items},
         moves={(row.lot_no, row.station_code): row for row in session.scalars(select(LotMove))},
-        operators=operators,
+        active_operators=set(session.scalars(select(Operator.code).where(Operator.active))),
     )
 
 
@@ -173,7 +169,6 @@ def import_file(
     file_name: str,
     data: bytes,
     *,
-    operators_path: Path = OPERATORS_PATH,
     template_id: int | None = None,
 ) -> int:
     """Import one upload, preserving attempts and all-or-nothing measurements."""
@@ -239,7 +234,7 @@ def import_file(
                     ImportIssue(None, None, E_FILE_FORMAT, "檔案沒有資料列或量測筆數超過限制")
                 )
             else:
-                master = _master_data(session, operators_path)
+                master = _master_data(session)
                 for row in sheet.rows:
                     result = validate_row(sheet, row, master)
                     if isinstance(result, ImportIssue):

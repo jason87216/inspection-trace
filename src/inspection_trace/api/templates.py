@@ -1,7 +1,6 @@
 """Preview, revise, and explicitly approve import templates."""
 
 import json
-import os
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import PurePath
@@ -17,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from inspection_trace.api.upload import read_upload
+from inspection_trace.config import get_settings
 from inspection_trace.db import get_session
 from inspection_trace.ingestion.mapping import HeaderMappingError, _header_text
 from inspection_trace.ingestion.readers import FileReadError
@@ -142,17 +142,19 @@ async def preview_template(
 
 @router.get("/model")
 def model_status() -> dict[str, bool]:
+    settings = get_settings()
     return {
         "available": bool(
-            os.getenv("INSPECTION_TEMPLATE_MODEL_URL") and os.getenv("INSPECTION_TEMPLATE_MODEL")
+            settings.inspection_template_model_url and settings.inspection_template_model
         )
     }
 
 
 @router.post("/suggest")
 def suggest(payload: ModelRequest, session: DbSession) -> dict[FieldName, str]:
-    url = urlsplit(os.getenv("INSPECTION_TEMPLATE_MODEL_URL", ""))
-    model = os.getenv("INSPECTION_TEMPLATE_MODEL", "")
+    settings = get_settings()
+    url = urlsplit(settings.inspection_template_model_url)
+    model = settings.inspection_template_model
     if (
         not model
         or len(model) > 160

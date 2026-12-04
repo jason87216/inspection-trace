@@ -1,7 +1,6 @@
 """Local scenario presets and isolated dataset generation."""
 
 import json
-import os
 import tomllib
 from pathlib import Path
 from threading import Lock, RLock
@@ -16,6 +15,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from generator.config import build_config, load_config
 from generator.pipeline import run
+from inspection_trace.config import get_settings
 from inspection_trace.scenario_schema import Preset, Preview, builtin, parse_configuration, preview
 
 router = APIRouter(prefix="/scenarios", tags=["scenarios"])
@@ -68,7 +68,7 @@ class Generated(BaseModel):
 
 
 def _root() -> Path:
-    return Path(os.environ.get("INSPECTION_SCENARIO_ROOT", "out/scenarios"))
+    return get_settings().inspection_scenario_root
 
 
 def _file(preset_id: str) -> Path:

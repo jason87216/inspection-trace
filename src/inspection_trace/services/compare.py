@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import Time, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
-from inspection_trace.models import InspectionItem, InspectionRecord, LotLink
+from inspection_trace.models import InspectionItem, LotLink, active_inspection_record
 from inspection_trace.services.errors import QueryError, require_aware_times
 
 type GroupBy = Literal["machine", "material", "shift"]
@@ -36,12 +36,11 @@ def compare_groups(
     if item is None:
         raise QueryError(404, "找不到檢驗項目")
 
-    record = InspectionRecord
+    record = active_inspection_record.c
     filters = (
         record.item_code == item_code,
         record.measured_at >= start,
         record.measured_at < end,
-        record.voided_at.is_(None),
     )
     joins = None
     if group_by == "machine":
@@ -85,7 +84,7 @@ def compare_groups(
         func.avg(record.value),
         func.sum(case((out_of_spec, 1), else_=0)),
         func.min(record.id),
-    ).select_from(record)
+    ).select_from(active_inspection_record)
     if joins is not None:
         query = query.join(joins, joins.c.lot == record.lot_no)
     rows = session.execute(query.where(*filters).group_by(group).order_by(group).limit(101)).all()

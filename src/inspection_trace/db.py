@@ -30,7 +30,7 @@ class Base(DeclarativeBase):
 @lru_cache
 def get_engine() -> Engine:
     """Create the engine once, on first use. Creating it does not open a connection yet."""
-    return create_engine(get_settings().database_url)
+    return create_engine(get_settings().require_database_url())
 
 
 def get_session() -> Iterator[Session]:

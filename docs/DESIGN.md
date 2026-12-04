@@ -112,12 +112,14 @@ P7 將批號與等待時間、檢驗紀錄、管制圖、匯入歷史與錯誤�
 | `machine` | P1 | `code` | station_code → station, valid_from, valid_to（NULL＝仍在使用） | 機台；有效期間為半開區間 |
 | `inspection_item` | P1 | `code` | name, station_code → station, kind（continuous／count）, unit, lsl, target, usl, physical_min, active | 檢驗項目與規格；lsl、target 為 NULL＝沒有下限／目標（例如缺陷數、翹曲） |
 | `part` | P1 | `part_no` | name, active | 料號 |
+| `operator` | P2+ | `code` | active | 作業員主資料（`CHECK` 限制 `OP-0000` 格式）；遷移僅建空表並統一由 `seed` 載入，既有庫升級後須執行 `seed` 初始化；停用僅限制後續匯入，歷史紀錄保留原值，不對歷史資料表強制加外鍵 |
 | `lot` | P1 | `lot_no` | lot_type（production／material）, part_no → part, panel_count, released_at, kind（ABF／CORE） | 生產批與原料批同一張表。part_no、panel_count、released_at 只有生產批有、kind 只有原料批有，NULL＝不適用，由 CHECK 依 lot_type 保證必填 |
 | `lot_link` | P1 | `id` | parent_lot_no → lot, child_lot_no → lot, relation（consume／split）；唯一（parent_lot_no, child_lot_no） | 批號關係。「consume 的上游是原料批」是跨列規則，CHECK 管不到，由 seed／loader 保證 |
 | `lot_move` | P1 | `id` | lot_no → lot, station_code → station, machine_code → machine, start_at, end_at（NULL＝尚未出站）, operator；唯一（lot_no, station_code） | 進出站紀錄；Q-time 由此計算。遇到重工（同批同站兩次）再調整唯一鍵 |
 | `import_batch` | P2 | `id` | file_name, file_sha256, source_type, template_id, status, total_rows, error_rows, created_at, duplicate_of_id, station_code, warnings | 每次上傳一筆；條件唯一索引限制每個指紋只有一筆原始匯入 |
 | `import_error` | P2 | `id` | import_batch_id, row_no, column, code, message, raw_value | 錯誤明細；raw_value 保存原始值供錯誤報告 |
-| `inspection_record` | P2 | `id`（bigint） | lot_no, station_code, machine_code, item_code, panel, point（NULL＝計數型沒有量測點）, value, measured_at, operator, import_batch_id, source_row_no | 每個量測值一列；業務鍵唯一 `UNIQUE NULLS NOT DISTINCT (lot_no, station_code, item_code, panel, point)`，資料層冪等；不存 unit |
+| `inspection_record` | P2 | `id`（bigint） | lot_no, station_code, machine_code, item_code, panel, point（NULL＝計數型沒有量測點）, value, measured_at, operator, import_batch_id, source_row_no, voided_at, voided_by, void_reason | 每個量測值一列；部分唯一索引 `UNIQUE NULLS NOT DISTINCT (lot_no, station_code, item_code, panel, point) WHERE voided_at IS NULL`；原始表保留作廢紀錄供匯入、作廢與稽核使用 |
+| `active_inspection_record`（View） | P2+ | — | `inspection_record` 除作廢欄外的 12 欄 | PostgreSQL View（`WHERE voided_at IS NULL`），供一般業務查詢、SPC、分組比較、MCP 與展示匯出使用；屬查詢防呆視圖而非權限隔離機制 |
 | `qtime_rule` | P5 | `id` | from_station_code, to_station_code, limit_hours | Q-time 規則 |
 | `audit_log` | P7 | `id` | actor, channel, action, target, detail（JSON）, created_at | 操作紀錄；channel：web／api／mcp |
 | `llm_call_log` | P9 | `id` | feature, provider, model, input_digest, output（JSON）, latency_ms, created_at | 匯入範本欄位建議的模型呼叫紀錄 |
@@ -130,7 +132,7 @@ P7 將批號與等待時間、檢驗紀錄、管制圖、匯入歷史與錯誤�
 
 ### 5.3 主資料 seed
 
-- 從產生器的 `samples/truth/` 灌入站點、機台、檢驗項目、料號、原料批（`materials.csv`）、生產批（`lots.csv`）、
+- 從產生器的 `samples/truth/` 灌入站點、機台、檢驗項目、料號、作業員（`operators.csv`）、原料批（`materials.csv`）、生產批（`lots.csv`）、
   批號關係、進出站紀錄。`lot_move` 在 MVP 階段由 `truth/lot_moves.csv` 匯入（模擬 MES 的進出站紀錄）。
 - **`records.csv` 不灌**：它是檢查匯入結果的標準答案，檢驗紀錄要透過匯入 `files/` 進來。
 - 流程：逐表比對 CSV 與資料庫、列出差異報告 → 互動詢問確認 → 在單一交易內套用。
@@ -307,7 +309,7 @@ inspection-trace/
 - **設定與儲存。** 網頁編輯沿用情境與髒資料 TOML 的欄位結構。原始 TOML 提供唯讀 ABF 預設，內建預設產生時也直接使用原 TOML。自訂預設以 JSON 存在獨立的本機儲存區，使用版本號防止舊編輯畫面覆蓋較新的存檔。
 - **驗證與預估。** 預覽、儲存和產生共用驗證。檢查代碼唯一性、站點和機台參照、報表格式、規格範圍及事件。量測估算包含分批抽樣，單次產生上限為 200,000 筆量測，符合原有四個來源的相容規則。
 - **執行與輸出。** 單一程序一次處理一個產生請求。每次建立獨立執行目錄，重用既有產生器，在 ZIP 完成後才提供下載。已完成的資料集與預設各自保存，自訂預設移除時移到封存目錄。
-- **參照與相容性。** 自訂材料分類可為空，投料關係使用 `lot_links.csv`。Q-time 起訖站由事件設定決定，產生 `truth/qtime_rules.csv` 供主資料載入工具使用。歷史資料未包含此檔時沿用既有 B20 到 B60 規則。量測匯入依機台與項目主資料確認站點，臨時情境的操作員可核對同批同站進出站紀錄。
+- 參照檢查：量測匯入統一以資料庫的 `station`、`machine`、`inspection_item`、`part`、`operator` 主資料驗證，自訂情境由 `seed` 載入對應的 `operators.csv`。
 - **使用範圍。** 頁面供單機使用，一張寬表統一使用同一組量測點欄。異常僅支援既有的漂移、材料突變、槽液老化、Q-time 超時、偶發超規與分批。資料集的主資料載入及量測匯入各自確認。
 
 ## 13. 匯入範本（P9）

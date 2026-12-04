@@ -15,7 +15,7 @@ config = context.config
 
 # Same DATABASE_URL as the app (environment variable or .env).
 # "%" is doubled because Alembic config values go through configparser interpolation.
-config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
+config.set_main_option("sqlalchemy.url", get_settings().require_database_url().replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

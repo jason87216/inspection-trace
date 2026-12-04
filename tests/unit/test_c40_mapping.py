@@ -9,7 +9,6 @@ from inspection_trace.ingestion.mapping import (
     HeaderMappingError,
     UnusedColumn,
     inspect_c40_headers,
-    map_c40_headers,
 )
 from inspection_trace.ingestion.readers import read_csv
 
@@ -20,7 +19,7 @@ HEADERS = ("LOTNO", "PNL", "PT", "EQP", "ITEM", "VAL", "UOM", "DT", "TM", "OP")
 def test_c40_sample_maps_each_original_column_to_its_system_field() -> None:
     document = read_csv(SAMPLE.read_bytes(), encoding="cp950")
 
-    assert map_c40_headers(document.header.cells) == {
+    assert inspect_c40_headers(document.header.cells).positions == {
         "lot_no": 0,
         "panel": 1,
         "point": 2,
@@ -38,7 +37,7 @@ def test_c40_sample_maps_each_original_column_to_its_system_field() -> None:
 def test_accepts_an_explicit_value_alias_in_a_different_position(alias: str) -> None:
     headers = (alias, *HEADERS[:5], *HEADERS[6:])
 
-    assert map_c40_headers(headers)["value"] == 0
+    assert inspect_c40_headers(headers).positions["value"] == 0
 
 
 @pytest.mark.parametrize("replacement", ["val", " VAL ", "VALL"])
@@ -46,7 +45,7 @@ def test_unregistered_value_header_leaves_the_required_field_missing(replacement
     headers = (*HEADERS[:5], replacement, *HEADERS[6:])
 
     with pytest.raises(HeaderMappingError) as error:
-        map_c40_headers(headers)
+        inspect_c40_headers(headers)
 
     assert error.value.code == E_HEADER_UNKNOWN
 
@@ -54,14 +53,14 @@ def test_unregistered_value_header_leaves_the_required_field_missing(replacement
 @pytest.mark.parametrize("duplicate", ["DATA", "VAL"])
 def test_rejects_two_columns_mapped_to_the_same_field(duplicate: str) -> None:
     with pytest.raises(HeaderMappingError) as error:
-        map_c40_headers((*HEADERS, duplicate))
+        inspect_c40_headers((*HEADERS, duplicate))
 
     assert error.value.code == E_HEADER_CONFLICT
 
 
 def test_rejects_c40_header_without_operator() -> None:
     with pytest.raises(HeaderMappingError) as error:
-        map_c40_headers(HEADERS[:-1])
+        inspect_c40_headers(HEADERS[:-1])
 
     assert error.value.code == E_HEADER_UNKNOWN
 

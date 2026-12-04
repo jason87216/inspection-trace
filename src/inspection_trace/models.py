@@ -12,17 +12,22 @@ Rules used throughout:
 from datetime import datetime
 
 from sqlalchemy import (
+    DDL,
     JSON,
     BigInteger,
     CheckConstraint,
+    Column,
     DateTime,
     Double,
     ForeignKey,
     Identity,
     Index,
+    MetaData,
     String,
+    Table,
     Text,
     UniqueConstraint,
+    event,
     func,
     text,
     true,
@@ -90,6 +95,16 @@ class Part(Base):
 
     part_no: Mapped[str] = mapped_column(String(30), primary_key=True)
     name: Mapped[str] = mapped_column(String(100))
+    active: Mapped[bool] = mapped_column(server_default=true())
+
+
+class Operator(Base):
+    """Operator master data, e.g. OP-0001. Deactivating stops future imports only (P1-8)."""
+
+    __tablename__ = "operator"
+    __table_args__ = (CheckConstraint("code ~ '^OP-[0-9]{4}$'", name="code_format"),)
+
+    code: Mapped[str] = mapped_column(String(20), primary_key=True)
     active: Mapped[bool] = mapped_column(server_default=true())
 
 
@@ -311,6 +326,58 @@ class InspectionRecord(Base):
     void_reason: Mapped[str | None] = mapped_column(Text)
 
 
+ACTIVE_INSPECTION_RECORD_COLUMNS = (
+    "id",
+    "lot_no",
+    "station_code",
+    "machine_code",
+    "item_code",
+    "panel",
+    "point",
+    "value",
+    "measured_at",
+    "operator",
+    "import_batch_id",
+    "source_row_no",
+)
+CREATE_ACTIVE_INSPECTION_RECORD_VIEW_SQL = (
+    "CREATE VIEW active_inspection_record AS "
+    f"SELECT {', '.join(ACTIVE_INSPECTION_RECORD_COLUMNS)} "
+    "FROM inspection_record "
+    "WHERE voided_at IS NULL"
+)
+DROP_ACTIVE_INSPECTION_RECORD_VIEW_SQL = "DROP VIEW IF EXISTS active_inspection_record"
+
+# Views live on a separate MetaData so Alembic autogenerate and Base.metadata.create_all()
+# do not manage them as physical tables. DDL listeners create/drop the view alongside
+# inspection_record when tests build throwaway schemas with Base.metadata.create_all().
+_view_metadata = MetaData()
+active_inspection_record = Table(
+    "active_inspection_record",
+    _view_metadata,
+    *(
+        Column(
+            column.name,
+            column.type,
+            primary_key=column.primary_key,
+            nullable=column.nullable,
+        )
+        for column in InspectionRecord.__table__.columns
+        if column.name in ACTIVE_INSPECTION_RECORD_COLUMNS
+    ),
+)
+event.listen(
+    InspectionRecord.__table__,
+    "after_create",
+    DDL(CREATE_ACTIVE_INSPECTION_RECORD_VIEW_SQL),
+)
+event.listen(
+    InspectionRecord.__table__,
+    "before_drop",
+    DDL(DROP_ACTIVE_INSPECTION_RECORD_VIEW_SQL),
+)
+
+
 class AuditLog(Base):
     """Record a local MCP call without copying its result or raw input."""
 
@@ -326,7 +393,7 @@ class AuditLog(Base):
 
 
 class LLMCallLog(Base):
-    """Evaluation request metadata and outcome, excluding prompts and credentials."""
+    """Template field-suggestion model call metadata and outcome, excluding prompts and secrets."""
 
     __tablename__ = "llm_call_log"
 

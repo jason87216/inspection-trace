@@ -11,7 +11,7 @@ from sqlalchemy.schema import CreateSchema
 
 from inspection_trace.db import Base
 from inspection_trace.ingestion.errors import E_SEED_CONFLICT, E_SEED_STALE
-from inspection_trace.models import InspectionItem, LotLink, QTimeRule, Station
+from inspection_trace.models import InspectionItem, LotLink, Operator, QTimeRule, Station
 from inspection_trace.seed import SeedError, apply_seed, plan_seed, read_seed_tables
 
 pytestmark = pytest.mark.integration
@@ -41,6 +41,8 @@ def test_seed_preview_and_repeat_apply(seed_session: Session) -> None:
     with seed_session.begin():
         assert {entry.status for entry in plan_seed(seed_session, tables)} == {"unchanged"}
         assert seed_session.get(Station, "C10").name == "裁板"
+        assert seed_session.get(Operator, "OP-0001").active is True
+        assert len(list(seed_session.scalars(select(Operator)))) == 12
         rule = seed_session.scalar(select(QTimeRule))
         assert (rule.from_station_code, rule.to_station_code, rule.limit_hours) == (
             "B20",
@@ -64,12 +66,14 @@ def test_seed_updates_display_fields_preserving_active_and_database_only_rows(
         station.name = "待更新"
         station.seq = 99
         station.active = False
+        seed_session.get(Operator, "OP-0001").active = False
         seed_session.add(Station(code="EXTRA", name="測試站", seq=100))
 
     apply_seed(seed_session, tables)
     with seed_session.begin():
         station = seed_session.get(Station, "C10")
         assert (station.name, station.seq, station.active) == ("裁板", 1, False)
+        assert seed_session.get(Operator, "OP-0001").active is False
         assert seed_session.get(Station, "EXTRA") is not None
 
 

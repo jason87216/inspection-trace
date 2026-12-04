@@ -27,7 +27,7 @@ from sqlalchemy.schema import CreateSchema
 
 from inspection_trace.db import Base, get_engine
 from inspection_trace.ingestion.loader import import_file
-from inspection_trace.models import ImportBatch, InspectionItem, InspectionRecord
+from inspection_trace.models import ImportBatch, InspectionItem, active_inspection_record
 from inspection_trace.seed import apply_seed, read_seed_tables
 from inspection_trace.services import imports, lots, spc
 from inspection_trace.services.errors import QueryError
@@ -57,10 +57,14 @@ def read_grid(path: Path, encoding: str | None) -> list[list[str]]:
     if path.suffix.lower() == ".csv":
         with path.open(encoding=encoding or "utf-8", newline="") as stream:
             return [[_cell(value) for value in row] for row in csv.reader(stream)]
-    sheet = load_workbook(path, read_only=True, data_only=True).active
-    if sheet is None:
-        return []
-    return [[_cell(value) for value in row] for row in sheet.iter_rows(values_only=True)]
+    workbook = load_workbook(path, read_only=True, data_only=True)
+    try:
+        sheet = workbook.active
+        if sheet is None:
+            return []
+        return [[_cell(value) for value in row] for row in sheet.iter_rows(values_only=True)]
+    finally:
+        workbook.close()
 
 
 def build_preview(grid: list[list[str]], error_rows: set[int]) -> list[dict[str, Any]]:
@@ -109,9 +113,7 @@ def export(session: Session, samples: Path) -> dict[str, Any]:
             raise ValueError("Manifest entries must be simple file names.")
         path = samples / "files" / name
         answers = json.loads(path.with_suffix(".answers.json").read_text(encoding="utf-8"))
-        batch_id = import_file(
-            session, name, path.read_bytes(), operators_path=truth / "operators.csv"
-        )
+        batch_id = import_file(session, name, path.read_bytes())
         with session.begin():
             detail = imports.get_import(batch_id, session)
         error_rows = {error.row_no for error in detail.errors if error.row_no is not None}
@@ -137,13 +139,15 @@ def export(session: Session, samples: Path) -> dict[str, Any]:
 
         item, machine, baseline = README_CHART
         charts = [_query(lambda: spc.chart(session, item, machine, baseline_points=baseline))]
-        # Also chart the longest continuous series that was actually imported.
+        # Also chart the longest active continuous series that was actually imported.
+        record = active_inspection_record.c
         longest = session.execute(
-            select(InspectionRecord.item_code, InspectionRecord.machine_code, func.count())
-            .join(InspectionItem, InspectionItem.code == InspectionRecord.item_code)
+            select(record.item_code, record.machine_code, func.count())
+            .select_from(active_inspection_record)
+            .join(InspectionItem, InspectionItem.code == record.item_code)
             .where(InspectionItem.kind == "continuous")
-            .group_by(InspectionRecord.item_code, InspectionRecord.machine_code)
-            .order_by(func.count().desc(), InspectionRecord.item_code)
+            .group_by(record.item_code, record.machine_code)
+            .order_by(func.count().desc(), record.item_code)
             .limit(1)
         ).first()
         if longest is not None and (longest[0], longest[1]) != (item, machine):
@@ -151,7 +155,7 @@ def export(session: Session, samples: Path) -> dict[str, Any]:
             charts.append(
                 _query(lambda: spc.chart(session, longest[0], longest[1], baseline_points=points))
             )
-        stored = session.scalar(select(func.count(InspectionRecord.id))) or 0
+        stored = session.scalar(select(func.count(record.id))) or 0
         batches = session.scalar(select(func.count(ImportBatch.id))) or 0
 
     return {

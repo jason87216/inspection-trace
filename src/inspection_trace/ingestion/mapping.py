@@ -99,11 +99,6 @@ class ImportSheet:
     default_unit: str | None = None
 
 
-def map_c40_headers(headers: Sequence[str]) -> dict[str, int]:
-    """Return each C40 field's zero-based position for indexing raw cells."""
-    return inspect_c40_headers(headers).positions
-
-
 def inspect_c40_headers(headers: Sequence[str]) -> C40HeaderReport:
     """Match all required headers exactly and report unused columns separately."""
     return _match_headers(headers, _C40_ALIASES)
@@ -168,14 +163,19 @@ def map_import_file(file_name: str, data: bytes) -> ImportSheet:
         raise FileReadError(E_FILE_FORMAT, "Expected a .csv or .xlsx file.")
 
     workbook_rows = read_excel(data)
-    candidates = [
-        (_header_score(headers := _header_text(row), aliases), source, row)
-        for row in workbook_rows
-        if row.line_no <= 12
-        for source, aliases in ((SRC_MANUAL, _MANUAL_ALIASES), (SRC_STATION, _STATION_ALIASES))
-    ]
-    score, source, header = max(candidates, key=lambda entry: entry[0], default=(0, "", None))
-    if not score or header is None:
+    best_score, source, header = 0, "", None
+    for row in workbook_rows:
+        if row.line_no > 12:
+            continue
+        row_headers = _header_text(row)
+        for candidate_source, aliases in (
+            (SRC_MANUAL, _MANUAL_ALIASES),
+            (SRC_STATION, _STATION_ALIASES),
+        ):
+            candidate_score = _header_score(row_headers, aliases)
+            if candidate_score > best_score:
+                best_score, source, header = candidate_score, candidate_source, row
+    if not best_score or header is None:
         raise HeaderMappingError(E_HEADER_UNKNOWN, "No inspection header found in the workbook.")
     headers = _header_text(header)
     if source == SRC_STATION:

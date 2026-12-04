@@ -96,6 +96,17 @@ jobs:
               sys.exit(f"Unexpected C40 import result: {observed!r}")
           print("C40 sample accepted: 6 measurements, 0 errors.")
           '
+          curl --fail --silent --show-error --max-time 30 \
+            'http://127.0.0.1:8000/records?station_code=C40&page_size=20' | python3 -c '
+          import json
+          import sys
+
+          page = json.load(sys.stdin)
+          observed = (page["total"], len(page["items"]))
+          if observed != (6, 6):
+              sys.exit(f"Unexpected C40 records query result: {observed!r}")
+          print("C40 records query verified: 6 measurements returned via active view.")
+          '
 
       - name: Show container logs on failure
         if: failure()
