@@ -72,6 +72,7 @@ def records(
         filters.append(InspectionRecord.measured_at <= end)
     if not filters:
         raise QueryError(422, "至少輸入一個查詢條件")
+    filters.append(InspectionRecord.voided_at.is_(None))
 
     violation = or_(
         InspectionRecord.value > InspectionItem.usl, InspectionRecord.value < InspectionItem.lsl

@@ -263,18 +263,30 @@ class ImportErrorDetail(Base):
 
 
 class InspectionRecord(Base):
-    """One normalized measurement, with a pointer to its original file and physical row."""
+    """One normalized measurement, with a pointer to its original file and physical row.
+
+    A wrong measurement is voided, never deleted or overwritten: the row keeps its value and id,
+    and voided_at/voided_by/void_reason say when, by whom and why. Each measurement key has at
+    most one non-voided row, so a corrected value can be imported after the old one is voided.
+    """
 
     __tablename__ = "inspection_record"
     __table_args__ = (
-        UniqueConstraint(
+        Index(
+            "uq_inspection_record_measurement",
             "lot_no",
             "station_code",
             "item_code",
             "panel",
             "point",
-            name="uq_inspection_record_measurement",
+            unique=True,
+            postgresql_where=text("voided_at IS NULL"),
             postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint(
+            "(voided_at IS NULL) = (voided_by IS NULL)"
+            " AND (voided_at IS NULL) = (void_reason IS NULL)",
+            name="void_fields",
         ),
         CheckConstraint("panel > 0", name="panel"),
         CheckConstraint("point IS NULL OR point > 0", name="point"),
@@ -293,6 +305,10 @@ class InspectionRecord(Base):
     operator: Mapped[str] = mapped_column(String(20))
     import_batch_id: Mapped[int] = mapped_column(ForeignKey("import_batch.id"), index=True)
     source_row_no: Mapped[int]
+    # NULL = valid measurement. All three are set together when the measurement is voided.
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    voided_by: Mapped[str | None] = mapped_column(String(50))
+    void_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class AuditLog(Base):

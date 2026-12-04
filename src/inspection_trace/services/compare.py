@@ -37,7 +37,12 @@ def compare_groups(
         raise QueryError(404, "找不到檢驗項目")
 
     record = InspectionRecord
-    filters = (record.item_code == item_code, record.measured_at >= start, record.measured_at < end)
+    filters = (
+        record.item_code == item_code,
+        record.measured_at >= start,
+        record.measured_at < end,
+        record.voided_at.is_(None),
+    )
     joins = None
     if group_by == "machine":
         group = record.machine_code

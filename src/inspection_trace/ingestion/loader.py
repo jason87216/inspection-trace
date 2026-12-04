@@ -75,7 +75,10 @@ def _existing_records(
     existing: dict[MeasurementKey, InspectionRecord] = {}
     for group in batched(measurements, 1000):
         keys = [(*key[:4], key[4] or 0) for key in group]
-        for row in session.scalars(select(InspectionRecord).where(tuple_(*fields).in_(keys))):
+        valid = select(InspectionRecord).where(
+            tuple_(*fields).in_(keys), InspectionRecord.voided_at.is_(None)
+        )
+        for row in session.scalars(valid):
             existing[(row.lot_no, row.station_code, row.item_code, row.panel, row.point)] = row
     return existing
 
