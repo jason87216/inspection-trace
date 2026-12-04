@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from generator.config import build_config
 from generator.pipeline import run
 from inspection_trace.ingestion.normalization import TAIPEI
+from inspection_trace.models import Operator
 from inspection_trace.scenario_schema import Preset, builtin, preview
 from inspection_trace.seed import apply_seed, read_seed_tables
 
@@ -75,6 +76,8 @@ def test_custom_dataset_can_be_seeded_uploaded_traced_and_charted(
     run(config, "small", 42, destination)
     truth = destination / "truth"
     apply_seed(seeded_session, read_seed_tables(truth))
+    with seeded_session.begin():
+        assert seeded_session.get(Operator, "OP-0100") is not None
     with (truth / "records.csv").open(encoding="utf-8") as stream:
         records = list(csv.DictReader(stream))
     assert any(int(row["operator"].split("-")[1]) > 12 for row in records)
