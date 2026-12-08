@@ -63,6 +63,10 @@ def test_mcp_declares_bounded_read_tools_and_investigation_context() -> None:
             assert {prompt.name for prompt in (await client.list_prompts()).prompts} == {
                 "investigate_anomaly"
             }
+            prompt_res = await client.get_prompt("investigate_anomaly", {"subject": "L261102A001"})
+            prompt_text = prompt_res.messages[0].content.text
+            assert "out_of_spec=true" in prompt_text and "OUT_OF_SPEC" in prompt_text
+            assert "coverage" in prompt_text and "follow_up_queries" in prompt_text
             rejected = await client.call_tool(
                 "trace_lot", {"lot_no": "L261102A001", "max_depth": 11}
             )

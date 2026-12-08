@@ -279,18 +279,25 @@ def test_mcp_lot_evidence_against_stored_rows(mcp_engine: Engine) -> None:
             )
             assert series["signals_truncated"]
             assert [p["id"] for p in series["signals"]] == [r[0] for r in expected[:5]]
-            result = _tool_payload(
-                await client.call_tool(
-                    "spc_status",
-                    {
+            assert summary["coverage"] == "complete"
+            assert summary["follow_up_queries"] == [
+                {
+                    "tool": "spc_status",
+                    "reason": "signals_truncated",
+                    "arguments": {
                         "item_code": "VIA_TOP_D",
                         "machine": "LDR-01",
                         "lot_no": lot,
                         "start": series["start"],
                         "end": series["end"],
+                        "baseline_points": series["baseline_points"],
                         "limit": 100,
                     },
-                )
+                }
+            ]
+            follow_up = summary["follow_up_queries"][0]
+            result = _tool_payload(
+                await client.call_tool(follow_up["tool"], follow_up["arguments"])
             )
             assert [
                 (p["id"], p["lot_no"], datetime.fromisoformat(p["measured_at"]), p["value"])
@@ -321,6 +328,7 @@ def test_mcp_lot_evidence_against_stored_rows(mcp_engine: Engine) -> None:
                     {"lot_no": other, "cutoff": (start + timedelta(minutes=5)).isoformat()},
                 )
             )
+            assert short["coverage"] == "partial"
             assert (
                 next(s for s in short["series"] if s["item_code"] == "VIA_TOP_D")["status"]
                 == "insufficient_baseline"
@@ -330,7 +338,12 @@ def test_mcp_lot_evidence_against_stored_rows(mcp_engine: Engine) -> None:
                     "get_lot_anomaly_summary", {**args, "cutoff": "2026-01-01T00:00:00Z"}
                 )
             )
-            assert empty["measurement_status"] == "missing_measurements" and not empty["series"]
+            assert (
+                empty["measurement_status"] == "missing_measurements"
+                and empty["coverage"] == "missing_measurements"
+                and not empty["follow_up_queries"]
+                and not empty["series"]
+            )
             assert (
                 await client.call_tool("get_lot_anomaly_summary", {**args, "lot_no": "UNKNOWN"})
             ).is_error

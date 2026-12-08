@@ -44,6 +44,7 @@ def test_related_series_history_cutoff_and_chart_isolation(
     session.flush()
     cutoff = start + timedelta(minutes=62)
     summary = anomalies.lot_anomaly_summary(session, child, cutoff)
+    assert summary["coverage"] == "complete"
     assert len(summary["series"]) == 2
     for series in summary["series"]:
         assert series["status"] == "signals"
@@ -51,7 +52,25 @@ def test_related_series_history_cutoff_and_chart_isolation(
         assert series["related_count"] == series["signal_count"] == 8
         assert series["signals_truncated"]
         assert [p["lot_no"] for p in series["signals"]] == [child] * 3 + [parent] * 2
+    assert summary["follow_up_queries"] == [
+        {
+            "tool": "spc_status",
+            "reason": "signals_truncated",
+            "arguments": {
+                "item_code": series["item_code"],
+                "machine": series["machine_code"],
+                "lot_no": parent,
+                "start": series["start"],
+                "end": series["end"],
+                "baseline_points": series["baseline_points"],
+                "limit": 100,
+            },
+        }
+        for series in summary["series"]
+    ]
     limited = anomalies.lot_anomaly_summary(session, other, start + timedelta(minutes=8))
+    assert limited["coverage"] == "partial"
+    assert limited["follow_up_queries"] == []
     assert all(s["status"] == "insufficient_baseline" for s in limited["series"])
     original = spc.chart
 
@@ -62,16 +81,18 @@ def test_related_series_history_cutoff_and_chart_isolation(
 
     monkeypatch.setattr(spc, "chart", fail_one)
     result = anomalies.lot_anomaly_summary(session, child, cutoff)
+    assert result["coverage"] == "partial"
     assert [s["status"] for s in result["series"]] == ["check_failed", "signals"]
     monkeypatch.setattr(spc, "MAX_CHART_POINTS", 25)
-    assert (
-        anomalies.lot_anomaly_summary(session, child, cutoff)["series"][1]["status"]
-        == "chart_limit_exceeded"
-    )
+    capped = anomalies.lot_anomaly_summary(session, child, cutoff)
+    assert capped["coverage"] == "partial"
+    assert capped["series"][1]["status"] == "chart_limit_exceeded"
 
 
 def test_summary_http_missing_and_unknown(client: TestClient) -> None:
     result = client.get("/lots/L261102A001/anomalies").json()
     assert result["measurement_status"] == "missing_measurements"
+    assert result["coverage"] == "missing_measurements"
+    assert result["follow_up_queries"] == []
     assert result["links"] and result["movements"] and result["qtime"]
     assert client.get("/lots/UNKNOWN/anomalies").status_code == 404

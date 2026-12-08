@@ -69,7 +69,7 @@ def _query[T](action: str, target: str, read: Callable[[Session], T]) -> T:
 
 @server.tool(annotations=READ_ONLY)
 def get_lot_anomaly_summary(lot_no: Code, cutoff: AwareDatetime | None = None) -> dict[str, object]:
-    """Get lot and upstream split evidence, Q-time and bounded related SPC signals by event time."""
+    """Get lot and upstream split evidence, coverage, Q-time, bounded SPC signals, and follow_up_queries when signals are truncated."""
     return _query(
         "get_lot_anomaly_summary",
         lot_no,
@@ -128,7 +128,7 @@ def query_records(
     page: Annotated[int, Field(ge=1, le=10_000)] = 1,
     page_size: Limit = 20,
 ) -> records.RecordPage:
-    """Find measurements by at least one filter; returns record, file, and row evidence."""
+    """Find measurements by at least one filter; filter out_of_spec=true retrieves OUT_OF_SPEC violations with record, file, and row evidence."""
     return _query(
         "query_records",
         lot_no or item_code or machine_code or station_code or "period",
@@ -157,7 +157,7 @@ def spc_status(
     limit: Limit = 25,
     lot_no: Code | None = None,
 ) -> dict[str, object]:
-    """Summarize I-MR limits and return only measurements that triggered a signal."""
+    """Summarize I-MR limits and return only measurements that triggered a signal; use with follow_up_queries when summary signals are truncated."""
     result = _query(
         "spc_status",
         f"{item_code}/{machine}",
@@ -254,12 +254,12 @@ def investigate_anomaly(subject: Code) -> str:
     """Retrieve and summarize recorded anomalies for an inspection lot."""
     return (
         f"Retrieve get_lot_anomaly_summary for lot {subject} at the requested cutoff. "
+        "Report the returned coverage value directly (complete, partial, or missing_measurements). "
         "List related SPC signals with source lot, item, machine, record ID, time and value. "
-        "List over-limit Q-times with station pair, source lots, timestamps, hours and limit. "
-        "Use query_records with out_of_spec=true for specification violations at the cutoff. "
-        "For truncated signals use spc_status with the same chart window, baseline and source lot. "
-        "Keep historical comparisons separate. Identify missing measurements, incomplete checks "
-        "and query limits when reporting coverage."
+        "List over-limit Q-times as signal=QTIME_OVER with station pair, source lots, timestamps, hours and limit. "
+        "Use query_records with filter out_of_spec=true for specification violations at the cutoff and report each as signal=OUT_OF_SPEC. "
+        "If follow_up_queries is non-empty, call each listed spc_status query using its exact arguments. "
+        "Keep historical comparisons separate."
     )
 
 

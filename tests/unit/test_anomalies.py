@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from inspection_trace.services.anomalies import summarize_chart
+from inspection_trace.services.anomalies import _summary_coverage, summarize_chart
 from inspection_trace.services.spc import ChartView, Observation
 from inspection_trace.spc.chart import build_chart
 
@@ -35,4 +35,74 @@ def test_quiet_history_requires_independent_baseline() -> None:
     )
     assert (
         summarize_chart(chart, {"target", "history"}, "target")["status"] == "insufficient_baseline"
+    )
+
+
+def test_summary_coverage_classification() -> None:
+    ok_qtime = [{"status": "within_limit"}]
+    assert (
+        _summary_coverage(
+            "missing_measurements",
+            [],
+            ok_qtime,
+            links_truncated=False,
+            series_truncated=False,
+            qtime_truncated=False,
+        )
+        == "missing_measurements"
+    )
+    assert (
+        _summary_coverage(
+            "present",
+            [{"status": "checked"}, {"status": "not_continuous"}],
+            ok_qtime,
+            links_truncated=False,
+            series_truncated=False,
+            qtime_truncated=False,
+        )
+        == "complete"
+    )
+    assert (
+        _summary_coverage(
+            "present",
+            [{"status": "checked"}, {"status": "insufficient_baseline"}],
+            ok_qtime,
+            links_truncated=False,
+            series_truncated=False,
+            qtime_truncated=False,
+        )
+        == "partial"
+    )
+    assert (
+        _summary_coverage(
+            "present",
+            [{"status": "not_continuous"}],
+            ok_qtime,
+            links_truncated=False,
+            series_truncated=False,
+            qtime_truncated=False,
+        )
+        == "partial"
+    )
+    assert (
+        _summary_coverage(
+            "present",
+            [{"status": "signals"}],
+            [{"status": "in_progress"}],
+            links_truncated=False,
+            series_truncated=False,
+            qtime_truncated=False,
+        )
+        == "partial"
+    )
+    assert (
+        _summary_coverage(
+            "present",
+            [{"status": "checked"}],
+            ok_qtime,
+            links_truncated=False,
+            series_truncated=True,
+            qtime_truncated=False,
+        )
+        == "partial"
     )
