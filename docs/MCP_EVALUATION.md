@@ -50,7 +50,7 @@ uv run --no-sync python -m scripts.evaluate_mcp reference L261104B012 2026-11-10
 
 在具工具呼叫能力的 Gemini 客戶端或 Qwen 工具客戶端連接[本機 MCP](TRY.md#連接本機-mcp)。只給模型批號、截止與下列任務。預期清單留在評估端。
 
-> 查詢指定批號與截止時間的異常總覽，列出目標批和分批祖先的 SPC 訊號、規格違反及本批 Q-time 超時。用 query_records 查 out_of_spec=true，依來源批號及截止逐頁查完。總覽訊號若截斷，用相同基準、起迄及來源批號查 spc_status。回傳一個 JSON 物件，包含 coverage 和 anomalies 陣列。每個量測訊號列 lot_no、item_code、machine_code、signal、record_id、measured_at、value。每個超時列 signal=QTIME_OVER、lot_no、from_station_code、to_station_code、from_lot_no、to_lot_no、from_end、to_start、hours、limit_hours。每條規則各列一筆。coverage 使用 complete、partial、missing_measurements。可在最外層另附 analysis。
+> 查詢指定批號與截止時間的異常總覽，列出目標批和分批祖先的 SPC 訊號、規格違反及本批 Q-time 超時。用 query_records 查 out_of_spec=true，依來源批號及截止逐頁查完，並以 signal=OUT_OF_SPEC 回報。總覽若回傳 follow_up_queries（訊號截斷），請依其 tool 與 arguments 補查 spc_status。回傳一個 JSON 物件，包含 coverage（沿用總覽回傳的 coverage）和 anomalies 陣列。每個量測訊號列 lot_no、item_code、machine_code、signal、record_id、measured_at、value。每個超時列 signal=QTIME_OVER、lot_no、from_station_code、to_station_code、from_lot_no、to_lot_no、from_end、to_start、hours、limit_hours。每條規則各列一筆。coverage 使用 complete、partial、missing_measurements。可在最外層另附 analysis。
 
 將回答 JSON 存成 out/answer.json。由客戶端匯出**這一案**從第一個到最後一個工具嘗試為 out/calls.json 陣列。每次包含 tool、is_error，成功時 result 放完整 MCP structured_content；逾時及拒絕也要列入。若客戶端只保留文字摘要，該次無法驗證取證與呼叫數。保留原始客戶端紀錄；轉成這三個欄位時維持原順序與內容。執行：
 
@@ -64,3 +64,45 @@ uv run --no-sync python -m scripts.evaluate_mcp score out/expected.json out/answ
 - 精確率為成功比對的單位數除以回報單位數；召回率為同一分子除以預期單位數。分母為零回傳 null。附上漏報與錯報的明細。
 - 資料準確度逐欄計算。每個回報單位取預期與回報欄位聯集，錯引或不存在的單位各欄均不得分，漏報由召回率反映。時間統一至 UTC；數值按回傳精度比對。coverage 另佔一欄，須有該批、該截止的總覽呼叫。自由分析放在最外層，評分器只讀 coverage 和 anomalies。
 - 每個工具嘗試計一次，失敗次數另計。例如預期兩個 SPC 單位，模型正確報一個、重複這一個、另報一個不存在的 ID，則精確率與召回率均為 1/2。若正確單位七欄皆對且 coverage 正確，資料準確度為 8/15。若只抄錯數值，已正確取得且識別的訊號仍可計入召回，數值欄失分。
+
+## 外部模型工具使用實驗結果
+
+### 實驗設定與重現方式
+
+- **固定資料庫與標準答案**：以 `medium/seed 42` 產生資料並依 `manifest.csv` 匯入 PostgreSQL 17（42 份入庫、3 份重複、34 份退件，有效量測 6,692 筆），對上表 20 個不重複批號凍結 94 筆預期異常（8 案零異常、12 案有異常）。重算結果與凍結答案 20/20 完全一致，7 項 MCP 整合測試（`test_mcp_server.py`、`test_lot_anomalies.py`）全數通過。
+- **共同條件**：透過本機 stdio MCP 伺服器連線查詢，每案工具呼叫上限 8 次，不評估根因推理；改善前後使用相同資料庫、模型設定與未修改的 `scripts/evaluate_mcp.py` 評分。完整原始對話與工具紀錄保存於本機 `out/mcp/runs/`（不納入版本控制）。
+- **模型設定**：
+  - **Qwen3-8B（本機）**：`llama.cpp` b9733（CUDA，RTX 5070），模型 `Qwen3-8B-Q4_K_M.gguf`，參數 `--ctx-size 32768 --jinja --reasoning-format deepseek`，推論 `temperature=0.2`、`max_tokens=8192`。
+  - **Gemini 2.5 Flash（雲端）**：`gemini-2.5-flash`（REST `generateContent` 與原生 function calling），推論 `temperature=0.0`、`maxOutputTokens=8192`。
+- **對照變因（改善前 → 改善後）**：僅進行三項工具回傳與說明調整，未修改 SPC 演算法、資料庫結構或評分器：（1）`get_lot_anomaly_summary` 最外層直接回傳 `coverage`；（2）訊號截斷時於最外層提供精簡 `follow_up_queries`（含 `tool`、`item_code`、`machine`、含分批祖先之 `lot_no`、`start`、`end`、`baseline_points`、`limit: 100`）；（3）明確區分查詢參數 `out_of_spec=true` 與異常訊號名稱 `OUT_OF_SPEC`。
+
+### 統計口徑說明
+
+- **資料準確度（`data_accuracy`）與召回率（`recall`）分開判讀**：依評分規則，`data_accuracy` 只計算「取證有效的 `coverage`＋已回報單位的欄位正確率」，**漏報不扣資料準確度，改由召回率反映**。因此模型可能出現高資料準確度但低召回率（代表有回報的欄位大多抄對，但遺漏了其他異常）。
+- **取證有效 `coverage` 命中率**：須有該批、該截止的 `get_lot_anomaly_summary` 成功呼叫紀錄且回報值與預期相符（與評分器一致；改善前 Qwen3-8B 有 2 案雖文字相同但未呼叫總覽，不計入命中）。
+- **零異常案例（8 案）與 Macro／Micro 指標**：8 案零異常（3 正常、2 基準不足無異常、3 資料缺失）的預期異常數為 0，Precision 與 Recall 均為 `null`，不計入 Macro P/R，另以「零異常完全正確（0 誤報且取證有效 `coverage` 正確）」追蹤。12 案有異常若模型回報 0 筆，則 Precision 為 `null`、Recall 為 `0`，故 Macro Precision 僅對分母非零案取平均並標註實際 `n`，Macro Recall 固定為 `n=12`；整體表現同時以跨 20 案合併的 **Micro Precision／Recall**（以 94 筆總預期異常計算）對照。
+- **完全正確案數**：定義為取證有效且 `coverage` 正確、`missing_or_incorrect` 與 `incorrect_or_unverified` 皆為空、`data_accuracy = 1.0`（零異常案即無誤報且 `coverage` 正確；有異常案即 P = R = Acc = 1.0）。
+
+### 改善前後對照（20 案／94 筆預期異常）
+
+| 指標 | Qwen3-8B 前 | Qwen3-8B 後 | Gemini 2.5 Flash 前 | Gemini 2.5 Flash 後 |
+|---|---:|---:|---:|---:|
+| 取證有效 `coverage` 命中 | 12/20 (60.0%) | **20/20 (100.0%)** | 14/20 (70.0%) | **20/20 (100.0%)** |
+| 零異常案完全正確（8 案，皆 0 誤報） | 5/8 | **8/8** | 5/8 | **8/8** |
+| 有異常案完全正確（12 案） | 3/12 | 3/12 | 5/12 | **9/12** |
+| 完全正確總案數（20 案） | 8/20¹ | **11/20** | 10/20² | **17/20** |
+| Micro Precision（總命中／總去重回報） | 88.6% (39/44) | **96.2% (50/52)** | 85.5% (71/83) | **86.2% (75/87)** |
+| Micro Recall（總命中／94 筆預期） | 41.5% (39/94) | **53.2% (50/94)** | 75.5% (71/94) | **79.8% (75/94)** |
+| Macro Precision（分母非零案平均） | 78.3% (n=10) | **97.4% (n=11)** | **91.1%** (n=12) | 77.8% (n=12) |
+| Macro Recall（有異常 12 案平均） | 56.7% (n=12) | **64.2% (n=12)** | **85.0%** (n=12) | 76.0% (n=12) |
+| 平均資料準確度（20 案平均，不含漏報） | 61.9% | **98.6%** | 81.5% | **87.5%** |
+| 工具呼叫總數（平均／案；失敗次數） | 53 (2.65；10 敗) | **25 (1.25；0 敗)** | 90 (4.50；0 敗) | 95 (4.75；0 敗) |
+
+> ¹ Qwen3-8B 改善前 `L261105C001` 曾有 1 次 `check_qtime` 期間錯誤但不影響最終回答；若同時要求 0 次失敗呼叫則為 7/20。  
+> ² Gemini 2.5 Flash 改善前 `L261103C012` 回報 13 筆含 1 筆完全相同重複，依規則去重後計為完全正確。
+
+### 主要觀察與限制
+
+- **三項調整的實際效果**：雙模型的取證有效 `coverage` 皆達 **20/20（100%）**，零異常 8 案全數正確；截斷兩案中 Gemini 2.5 Flash 皆依 `follow_up_queries` 主動補查 `spc_status`（`L261104B004` 由 17/23 升至 23/23 滿分），Qwen3-8B 工具失敗次數由 10 次降為 **0 次**，不再跳過總覽工具或亂猜無效代碼。
+- **本機小模型（Qwen3-8B）限制**：改善後資料準確度達 98.6%、Micro Precision 達 96.2%，但仍常於單次總覽呼叫後提早結束（平均 1.25 次／案），未接續呼叫 `query_records` 或漏抄長清單 SPC，導致 Micro Recall 僅 53.2%。
+- **雲端模型（Gemini 2.5 Flash）限制**：Micro 指標、資料準確度與完全正確案數（10→17/20）皆提升，但 Macro P/R 下降；主因是在 3 案（`L261104B012`、`L261105C011`、`L261104B003-S1`）將已正確取得的 SPC 訊號過度套用成 `OUT_OF_SPEC`。這顯示外部模型仍受提示詞與輸出格式穩定度影響，異常清單仍須由人工依證據 ID 覆核。
