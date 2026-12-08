@@ -13,6 +13,10 @@ from inspection_trace.spc.chart import Limits, Signal, build_chart
 MAX_CHART_POINTS = 1000
 
 
+class ChartLimitError(QueryError):
+    pass
+
+
 class Observation(BaseModel):
     id: int
     lot_no: str
@@ -78,7 +82,7 @@ def chart(
         ).limit(MAX_CHART_POINTS + 1)
     ).all()
     if len(records) > MAX_CHART_POINTS:
-        raise QueryError(422, f"量測超過 {MAX_CHART_POINTS} 筆，請縮小查詢期間")
+        raise ChartLimitError(422, f"量測超過 {MAX_CHART_POINTS} 筆，請縮小查詢期間")
 
     try:
         result = build_chart([record.value for record in records], baseline_points)

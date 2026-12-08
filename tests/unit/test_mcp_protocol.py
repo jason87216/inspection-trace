@@ -49,6 +49,7 @@ def test_mcp_declares_bounded_read_tools_and_investigation_context() -> None:
         async with Client(server) as client:
             tools = (await client.list_tools()).tools
             assert {tool.name for tool in tools} == {
+                "get_lot_anomaly_summary",
                 "trace_lot",
                 "get_lot_history",
                 "check_qtime",

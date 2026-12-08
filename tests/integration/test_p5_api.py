@@ -64,6 +64,8 @@ def test_period_qtime_distinguishes_over_limit_and_missing_events(
     by_lot = {row["lot_no"]: row for row in response.json()["items"]}
     assert (by_lot[SAMPLE_LOT]["status"], by_lot[SAMPLE_LOT]["hours"]) == ("over_limit", 9.0)
     assert (by_lot["L261102B002"]["status"], by_lot["L261102B002"]["hours"]) == ("incomplete", None)
+    summary = client.get(f"/lots/{SAMPLE_LOT}/anomalies").json()
+    assert summary["qtime"][0]["status"] == "over_limit"
     only_over = client.get("/qtime", params={**params, "over_only": True}).json()["items"]
     assert [row["lot_no"] for row in only_over] == [SAMPLE_LOT]
     assert client.get("/qtime", params={**params, "to": params["from"]}).status_code == 422

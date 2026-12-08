@@ -75,9 +75,15 @@ def _require_lot(session: Session, lot_no: str) -> Lot:
 
 
 def _check_wait(
-    lot_no: str, rule: QTimeRule, upstream: LotMove | None, downstream: LotMove | None
+    lot_no: str,
+    rule: QTimeRule,
+    upstream: LotMove | None,
+    downstream: LotMove | None,
+    cutoff: datetime | None = None,
 ) -> QTimeView:
     from_end = upstream.end_at if upstream else None
+    if cutoff and from_end and from_end > cutoff:
+        from_end = None
     to_start = downstream.start_at if downstream else None
     result = calculate_qtime(from_end, to_start, rule.limit_hours)
     return QTimeView(
@@ -115,7 +121,10 @@ def _split_paths(lot_numbers: Select[tuple[str]], direction: TraceDirection) -> 
 
 
 def _resolved_waits(
-    session: Session, lot_numbers: Select[tuple[str]], rules: list[QTimeRule]
+    session: Session,
+    lot_numbers: Select[tuple[str]],
+    rules: list[QTimeRule],
+    cutoff: datetime | None = None,
 ) -> Iterator[tuple[str, QTimeRule, LotMove | None, LotMove | None]]:
     """Resolve each station from the lot itself or its unique nearest split ancestor."""
     if not rules:
@@ -136,7 +145,7 @@ def _resolved_waits(
             .label("proximity"),
         )
         .join(LotMove, LotMove.lot_no == ancestors.c.related_lot_no)
-        .where(LotMove.station_code.in_(stations))
+        .where(LotMove.station_code.in_(stations), LotMove.start_at <= cutoff if cutoff else True)
         .subquery()
     )
     nearest = (
@@ -159,13 +168,13 @@ def _resolved_waits(
                 yield lot_no, rule, upstream, downstream
 
 
-def lot_detail(lot_no: str, session: Session) -> LotView:
+def lot_detail(lot_no: str, session: Session, cutoff: datetime | None = None) -> LotView:
     lot = _require_lot(session, lot_no)
     rows = list(
         session.execute(
             select(LotMove, Station.name)
             .join(Station, Station.code == LotMove.station_code)
-            .where(LotMove.lot_no == lot_no)
+            .where(LotMove.lot_no == lot_no, LotMove.start_at <= cutoff if cutoff else True)
             .order_by(LotMove.start_at, LotMove.id)
         )
     )
@@ -175,7 +184,7 @@ def lot_detail(lot_no: str, session: Session) -> LotView:
             station_name=name,
             machine_code=move.machine_code,
             start_at=move.start_at,
-            end_at=move.end_at,
+            end_at=move.end_at if not cutoff or not move.end_at or move.end_at <= cutoff else None,
             operator=move.operator,
         )
         for move, name in rows
@@ -184,7 +193,10 @@ def lot_detail(lot_no: str, session: Session) -> LotView:
     if lot.lot_type == "production":
         rules = list(session.scalars(select(QTimeRule).order_by(QTimeRule.id)))
         lot_numbers = select(Lot.lot_no).where(Lot.lot_no == lot_no)
-        qtime = [_check_wait(*wait) for wait in _resolved_waits(session, lot_numbers, rules)]
+        qtime = [
+            _check_wait(*wait, cutoff=cutoff)
+            for wait in _resolved_waits(session, lot_numbers, rules, cutoff)
+        ]
     return LotView(
         lot_no=lot.lot_no,
         lot_type=lot.lot_type,

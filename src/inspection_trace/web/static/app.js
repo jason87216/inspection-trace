@@ -358,6 +358,39 @@ function configureTrace() {
     try {
       const [lot, trace] = await Promise.all([getJson(path), getJson(`${path}/trace?${traceParams}`)]);
       if (current !== requestId) return;
+      const panel = document.getElementById("lot-series");
+      const button = document.getElementById("lot-anomalies");
+      panel.replaceChildren();
+      button.disabled = false;
+      button.onclick = async () => {
+        button.disabled = true;
+        panel.textContent = "正在檢查量測序列…";
+        try {
+          const summary = await getJson(`${path}/anomalies`);
+          if (current !== requestId) return;
+          panel.textContent = summary.series.length ? "" : "沒有相關的有效量測。";
+          const states = {
+            checked: "監測點未觸發", signals: "有異常訊號", insufficient_baseline: "基準或監測點不足",
+            not_continuous: "非連續項目", check_failed: "檢查失敗",
+            chart_limit_exceeded: "超過量測上限", time_budget_exceeded: "查詢時間額度用盡",
+          };
+          for (const row of summary.series) {
+            const line = element("p", `${row.item_code} / ${row.machine_code} · ${row.related_count} 筆 · ${states[row.status]}`);
+            if (row.signal_count) line.append(`（${row.signal_count} 筆）`);
+            if (row.observation_count) {
+              const params = new URLSearchParams({tab: "spc", item_code: row.item_code,
+                machine: row.machine_code, from: row.start, to: row.end});
+              line.append(" ", link("查看管制圖", `/ui/?${params}`));
+            }
+            panel.append(line);
+          }
+          if (summary.series_truncated) panel.append("尚有其他序列超過查詢上限。");
+        } catch (error) {
+          if (current === requestId) panel.textContent = error.message;
+        } finally {
+          if (current === requestId) button.disabled = false;
+        }
+      };
       const pairs = [
         ["批號", lot.lot_no], ["類型", lot.lot_type === "production" ? "生產批" : "原料批"],
         ...(lot.lot_type === "production"
@@ -527,6 +560,7 @@ function configureSpc() {
     }
   };
   new ResizeObserver(draw).observe(results);
+  const preciseTimes = {};
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const current = ++requestId;
@@ -536,7 +570,7 @@ function configureSpc() {
       baseline_points: fields.get("baseline_points"),
     });
     for (const key of ["from", "to"]) {
-      if (fields.get(key)) params.set(key, localDateTime(fields.get(key)));
+      if (fields.get(key)) params.set(key, preciseTimes[key] ?? localDateTime(fields.get(key)));
     }
     results.hidden = true;
     indicate(status, "正在計算管制圖…");
@@ -571,6 +605,20 @@ function configureSpc() {
       if (current === requestId) indicate(status, error.message, true);
     }
   });
+  if (query.has("item_code") && query.has("machine")) {
+    for (const key of ["item_code", "machine"]) form.elements.namedItem(key).value = query.get(key);
+    for (const key of ["from", "to"]) {
+      const raw = query.get(key);
+      const ms = Date.parse(raw);
+      if (!Number.isFinite(ms)) continue;
+      const input = form.elements.namedItem(key);
+      input.step = "any";
+      input.value = new Date(ms + 8*3600000).toISOString().slice(0,-1);
+      preciseTimes[key] = raw;
+      input.addEventListener("input", () => { delete preciseTimes[key]; });
+    }
+    form.requestSubmit();
+  }
 }
 
 document.getElementById(`${tab}-page`).hidden = false;

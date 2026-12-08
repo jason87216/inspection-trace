@@ -148,6 +148,11 @@
             <table><thead><tr><th scope="col">站點區間</th><th scope="col">上游出站</th><th scope="col">下游進站</th><th scope="col">等待時間</th><th scope="col">上限</th><th scope="col">判定</th><th scope="col">分批來源</th></tr></thead><tbody id="trace-qtime"></tbody></table>
           </div>
         </section>
+        <section class="card stack">
+          <h2>批號異常總覽</h2>
+          <button type="button" id="lot-anomalies">查看相關管制圖</button>
+          <div id="lot-series" aria-live="polite"></div>
+        </section>
       </div>
       <section class="card stack" aria-labelledby="period-title">
         <div><h2 id="period-title">依期間查 Q-time</h2><p class="note">輸入台北時間，最長 31 天。未進下游站時，依上游的紀錄時間篩選。</p></div>

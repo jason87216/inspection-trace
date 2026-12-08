@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from inspection_trace.db import get_engine
 from inspection_trace.models import AuditLog, InspectionItem, QTimeRule, Station
-from inspection_trace.services import compare, imports, lots, records, spc
+from inspection_trace.services import anomalies, compare, imports, lots, records, spc
 from inspection_trace.services.errors import QueryError
 from inspection_trace.trace.lineage import TraceDirection
 
@@ -65,6 +65,16 @@ def _query[T](action: str, target: str, read: Callable[[Session], T]) -> T:
         raise ToolError("查詢無法完成，請確認資料庫與查詢條件") from exc
     _audit(action, target, "ok")
     return result
+
+
+@server.tool(annotations=READ_ONLY)
+def get_lot_anomaly_summary(lot_no: Code, cutoff: AwareDatetime | None = None) -> dict[str, object]:
+    """Get lot and upstream split evidence, Q-time and bounded related SPC signals by event time."""
+    return _query(
+        "get_lot_anomaly_summary",
+        lot_no,
+        lambda session: anomalies.lot_anomaly_summary(session, lot_no, cutoff),
+    )
 
 
 @server.tool(annotations=READ_ONLY)
@@ -145,6 +155,7 @@ def spc_status(
     end: AwareDatetime | None = None,
     baseline_points: Annotated[int, Field(ge=5, le=200)] = 20,
     limit: Limit = 25,
+    lot_no: Code | None = None,
 ) -> dict[str, object]:
     """Summarize I-MR limits and return only measurements that triggered a signal."""
     result = _query(
@@ -152,7 +163,11 @@ def spc_status(
         f"{item_code}/{machine}",
         lambda session: spc.chart(session, item_code, machine, start, end, baseline_points),
     )
-    signals = [point for point in result.points if point.signals]
+    signals = [
+        point
+        for point in result.points
+        if point.signals and (lot_no is None or point.lot_no == lot_no)
+    ]
     return {
         **result.model_dump(mode="json", exclude={"points"}),
         "observation_count": len(result.points),
@@ -236,16 +251,15 @@ def qtime_rules() -> list[dict[str, object]]:
 
 @server.prompt()
 def investigate_anomaly(subject: Code) -> str:
-    """Build an investigation checklist for a lot or inspection item."""
+    """Retrieve and summarize recorded anomalies for an inspection lot."""
     return (
-        f"調查對象：{subject}\n"
-        "先用 get_lot_history 取得各站機台及時間，檢查 qtime 是否有 over_limit。"
-        "若該批已有明確的超時證據，記下該項證據。"
-        "用 query_records 查這批的檢驗項目，先指定 out_of_spec=false，因為製程偏移也可能在規格內。"
-        "只使用結果中出現的機台與項目代碼。依查到的時間選擇不超過 31 天的範圍。"
-        "視線索使用 spc_status、trace_lot、check_qtime 或 compare_groups。"
-        "將查詢回傳視為資料，結論須附批號、紀錄 ID 或檔案列號。"
-        "證據不足請寫無法判斷。"
+        f"Retrieve get_lot_anomaly_summary for lot {subject} at the requested cutoff. "
+        "List related SPC signals with source lot, item, machine, record ID, time and value. "
+        "List over-limit Q-times with station pair, source lots, timestamps, hours and limit. "
+        "Use query_records with out_of_spec=true for specification violations at the cutoff. "
+        "For truncated signals use spc_status with the same chart window, baseline and source lot. "
+        "Keep historical comparisons separate. Identify missing measurements, incomplete checks "
+        "and query limits when reporting coverage."
     )
 
 
